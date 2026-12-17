@@ -28,6 +28,7 @@ test.before(async () => {
   process.env.CLOUDFLARE_ACCOUNT_ID = 'acc123';
   process.env.CLOUDFLARE_API_TOKEN = 'tok456';
   process.env.CLOUDFLARE_API_BASE = `http://localhost:${server.address().port}`;
+  process.env.CLOUDFLARE_RETRY_WAITS = '10,10';
   process.env.IMAGE_PROVIDER = 'pollinations'; // alte Einstellung: Cloudflare gewinnt trotzdem
   delete require.cache[require.resolve('../src/images')];
   images = require('../src/images');
@@ -60,4 +61,19 @@ test('Cloudflare: vom Sicherheitsfilter abgelehnter Prompt wird gemeldet', async
   fluxReplies = [{ ok: false, status: 400, code: 3030, message: 'Input prompt contains NSFW content.' }];
   await assert.rejects(images.generateImage('irgendwas'), (err) => err.rejected === true);
   assert.strictEqual(calls.filter((c) => c.url.includes('flux')).length, 1, 'kein zweiter Versuch');
+});
+
+test('Cloudflare: Überlastung (Code 3040) wird bis zu dreimal versucht, /status zeigt die Fehler', async () => {
+  fluxReplies = [
+    { ok: false, status: 429, code: 3040, message: 'Capacity temporarily exceeded' },
+    { ok: false, status: 429, code: 3040, message: 'Capacity temporarily exceeded' },
+    { ok: true },
+  ];
+  const img = await images.generateImage('ein Vogel');
+  assert.deepStrictEqual(img.buffer, jpeg);
+  assert.strictEqual(calls.filter((c) => c.url.includes('flux')).length, 3);
+  const st = images.status();
+  assert.strictEqual(st.provider, 'cloudflare');
+  assert.match(st.letzteEreignisse[0].text, /Cloudflare/);
+  assert.ok(st.letzteEreignisse.some((e) => /3040/.test(e.text)));
 });

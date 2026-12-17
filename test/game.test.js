@@ -97,3 +97,38 @@ test('Eine ganze Partie mit 3 Spielern', async (t) => {
   const end = await waitFor(() => players[0].last.state === 'gameover' && players[0].last, 15000);
   assert.ok(end.players.every((p) => p.score > 0));
 });
+
+test('Wer mitten im Spiel dazukommt, ist in der Runde noch als Prompter dran', async (t) => {
+  const server = await startServer();
+  const a = client();
+  const b = client();
+  const c = client();
+  t.after(() => { [a, b, c].forEach((p) => p.close()); server.kill(); });
+  const { code } = await call(a, 'create', { name: 'A' });
+  await call(b, 'join', { code, name: 'B' });
+  await waitFor(() => a.last && a.last.players.length === 2);
+  a.emit('settings', { rounds: 1 });
+  await waitFor(() => a.last.settings.rounds === 1);
+  a.emit('start');
+  await waitFor(() => a.last.state === 'choosing');
+  await call(c, 'join', { code, name: 'C' }); // kommt zu spät
+  const prompters = new Set();
+  const all = [a, b, c];
+  while (true) {
+    const st = await waitFor(() => (a.last.state === 'choosing' || a.last.state === 'gameover') && a.last, 15000);
+    if (st.state === 'gameover') break;
+    const pid = st.turn.prompterId;
+    prompters.add(pid);
+    const p = all.find((x) => x.last && x.last.me === pid);
+    const choices = await waitFor(() => p.last.turn && p.last.turn.choices);
+    p.emit('choose', choices[0]);
+    await waitFor(() => p.last.state === 'prompting');
+    p.emit('prompt', 'something funny and colorful');
+    await waitFor(() => a.last.state === 'guessing');
+    for (const g of all) if (g !== p) g.emit('chat', choices[0]);
+    await waitFor(() => a.last.state === 'reveal');
+    await waitFor(() => a.last.state !== 'reveal', 10000);
+  }
+  assert.strictEqual(prompters.size, 3, 'alle drei waren einmal dran');
+  assert.ok(prompters.has(c.last.me));
+});

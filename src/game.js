@@ -90,6 +90,8 @@ class Room {
       this.keyToId.set(key, player.id);
       if (!this.hostId) this.hostId = player.id;
       this.systemMessage(`${player.emoji} ${player.name} ist dabei!`);
+      // Wer mitten im Spiel dazukommt, ist in dieser Runde auch noch als Prompter dran.
+      if (this.round > 0 && this.state !== 'lobby' && this.state !== 'gameover') this.queue.push(player.id);
     }
     socket.join(this.code);
     socket.data.roomCode = this.code;
