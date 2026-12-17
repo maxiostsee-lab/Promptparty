@@ -22,7 +22,8 @@ const CF_ACCOUNT = env.CLOUDFLARE_ACCOUNT_ID;
 const CF_TOKEN = env.CLOUDFLARE_API_TOKEN;
 const CF_BASE = env.CLOUDFLARE_API_BASE || 'https://api.cloudflare.com/client/v4';
 const CF_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
-const CF_TEXT_MODEL = '@cf/meta/llama-3.2-3b-instruct';
+// Llama 3.1 statt 3.2: für 3.2 müsste man bei Cloudflare erst Lizenzbedingungen bestätigen.
+const CF_TEXT_MODEL = '@cf/meta/llama-3.1-8b-instruct';
 const hasCloudflare = !!(CF_ACCOUNT && CF_TOKEN);
 
 // Sobald Cloudflare-Zugangsdaten eingetragen sind, wird Cloudflare benutzt (außer im Testbild-Modus).
@@ -30,6 +31,14 @@ let PROVIDER = (env.IMAGE_PROVIDER || 'auto').toLowerCase();
 if (PROVIDER !== 'placeholder') PROVIDER = hasCloudflare ? 'cloudflare' : 'pollinations';
 
 let usage = { day: today(), count: 0 };
+
+// Die letzten Ereignisse rund um die Bild-KI, zu sehen unter /status (hilft bei der Fehlersuche).
+const recent = [];
+function note(kind, text) {
+  recent.unshift({ time: new Date().toISOString(), kind, text: String(text).slice(0, 300) });
+  if (recent.length > 30) recent.pop();
+  if (kind !== 'ok') console.warn(`[Bild-KI] ${kind}: ${text}`);
+}
 function today() {
   return new Date().toISOString().slice(0, 10);
 }
@@ -76,6 +85,10 @@ async function cloudflareRun(model, body, ms) {
     const msg = first ? `${first.message}${first.code ? ' (Code ' + first.code + ')' : ''}` : 'Status ' + res.status;
     const err = new Error('Cloudflare: ' + msg);
     err.status = res.status;
+    err.code = first && first.code;
+    // Kurze Aussetzer (überlastet, Zeitüberschreitung, Serverfehler) lohnen einen neuen Versuch.
+    err.retryable = res.status === 429 || res.status === 408 || res.status >= 500 || [3040, 3007, 3008].includes(err.code);
+    if (err.code === 3036) err.message = 'Cloudflare: Das Gratis-Kontingent für heute ist aufgebraucht (Code 3036)';
     // Sicherheitsfilter der KI hat den Prompt abgelehnt
     if (/nsfw|unsafe|safety|flagged|inappropriate/i.test(msg)) err.rejected = true;
     throw err;
@@ -108,23 +121,29 @@ async function toEnglish(prompt) {
     if (!text || text.length > prompt.length * 3 + 60) return prompt;
     return text;
   } catch (err) {
-    console.warn('Übersetzen fehlgeschlagen:', err.message);
+    note('Übersetzen fehlgeschlagen', err.name === 'AbortError' ? 'Zeitüberschreitung' : err.message);
     return prompt;
   }
 }
 
 async function cloudflare(english) {
   const steps = Math.min(8, Math.max(1, parseInt(env.IMAGE_STEPS || '4', 10) || 4));
-  const body = () => ({ prompt: english, steps, seed: Math.floor(Math.random() * 1e6) });
+  const waits = (env.CLOUDFLARE_RETRY_WAITS || '1500,4000').split(',').map(Number);
   let result;
-  try {
-    result = await cloudflareRun(CF_IMAGE_MODEL, body(), TIMEOUT_MS);
-  } catch (err) {
-    if (err.rejected) throw err;
-    // Kurzer Aussetzer? Einmal neu versuchen.
-    console.warn('Cloudflare-Fehler, versuche es nochmal:', err.message);
-    await sleep(1500);
-    result = await cloudflareRun(CF_IMAGE_MODEL, body(), TIMEOUT_MS);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      result = await cloudflareRun(CF_IMAGE_MODEL, { prompt: english, steps, seed: Math.floor(Math.random() * 1e6) }, TIMEOUT_MS);
+      break;
+    } catch (e) {
+      let err = e;
+      if (e.name === 'AbortError') {
+        err = new Error('Cloudflare: Zeitüberschreitung');
+        err.retryable = true;
+      }
+      note(`Cloudflare Versuch ${attempt + 1}`, err.message);
+      if (err.rejected || !err.retryable || attempt >= waits.length) throw err;
+      await sleep(waits[attempt]); // kurzer Aussetzer: gleich nochmal versuchen
+    }
   }
   if (!result || !result.image) throw new Error('Cloudflare: kein Bild in der Antwort');
   const buffer = Buffer.from(result.image, 'base64');
@@ -181,22 +200,44 @@ async function placeholder(prompt) {
 }
 
 async function generateImage(prompt) {
-  checkDailyLimit();
+  try {
+    checkDailyLimit();
+  } catch (err) {
+    note('Limit', err.message);
+    throw err;
+  }
   if (PROVIDER === 'placeholder') return placeholder(prompt);
   const english = await toEnglish(prompt);
   if (english !== prompt) console.log(`Prompt übersetzt: "${prompt}" -> "${english}"`);
-  if (PROVIDER !== 'cloudflare') return pollinations(english);
+  if (PROVIDER !== 'cloudflare') {
+    const img = await pollinations(english).catch((e) => { note('Pollinations', e.message); throw e; });
+    note('ok', 'Bild von Pollinations');
+    return img;
+  }
   try {
-    return await cloudflare(english);
+    const img = await cloudflare(english);
+    note('ok', 'Bild von Cloudflare');
+    return img;
   } catch (err) {
     if (err.rejected) throw err; // abgelehnte Prompts nicht einfach woanders malen lassen
     // Wenn Cloudflare ausfällt (z. B. Tageskontingent leer), springt Pollinations ein.
-    console.warn('Cloudflare fehlgeschlagen, nehme Pollinations:', err.message);
     const img = await pollinations(english).catch((e2) => {
+      note('Ersatz Pollinations', e2.message);
       throw new Error(`${err.message} / Ersatz Pollinations: ${e2.message}`);
     });
+    note('ok', 'Bild von Pollinations (Ersatz)');
     return { ...img, warning: `${err.message} – Ersatz-KI benutzt` };
   }
 }
 
-module.exports = { generateImage, PROVIDER };
+function status() {
+  return {
+    provider: PROVIDER,
+    cloudflareEingerichtet: hasCloudflare,
+    bilderHeute: usage.day === today() ? usage.count : 0,
+    tageslimit: DAILY_LIMIT,
+    letzteEreignisse: recent,
+  };
+}
+
+module.exports = { generateImage, PROVIDER, status };

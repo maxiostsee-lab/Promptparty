@@ -4,7 +4,7 @@ const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
 const { createRoom, getRoom } = require('./src/game');
-const { PROVIDER } = require('./src/images');
+const { PROVIDER, status } = require('./src/images');
 
 const app = express();
 const server = http.createServer(app);
@@ -23,6 +23,11 @@ app.get('/img/:code/:id', (req, res) => {
 });
 
 app.get('/health', (req, res) => res.send('ok'));
+
+// Zeigt, ob die Bild-KI läuft und welche Fehler zuletzt kamen (ohne Schlüssel oder Prompts).
+app.get('/status', (req, res) => {
+  res.type('text/plain; charset=utf-8').send(JSON.stringify(status(), null, 2));
+});
 
 io.on('connection', (socket) => {
   const room = () => getRoom(socket.data.roomCode);
