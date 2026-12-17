@@ -1,0 +1,14 @@
+# Damit kann Render.com das Spiel mit einem Klick kostenlos online stellen.
+services:
+  - type: web
+    name: promptparty
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: IMAGE_PROVIDER
+        value: pollinations
+      - key: IMAGE_DAILY_LIMIT
+        value: "300"

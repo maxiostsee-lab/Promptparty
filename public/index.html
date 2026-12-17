@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#6c3cf0">
+  <title>PromptParty</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Startseite -->
+  <section id="home" class="screen">
+    <div class="card home-card">
+      <h1 class="logo">Prompt<span>Party</span></h1>
+      <p class="tagline">Beschreibe einen Begriff – die KI malt – alle raten! 🎨🤖</p>
+
+      <label class="field">
+        <span>Dein Name</span>
+        <input id="nameInput" maxlength="16" autocomplete="nickname" placeholder="z. B. Maxi">
+      </label>
+
+      <div id="joinInvite" class="invite hidden">
+        <p>Du wurdest in Raum <b id="inviteCode"></b> eingeladen!</p>
+        <button id="joinInviteBtn" class="btn big">Mitspielen 🚀</button>
+      </div>
+
+      <button id="createBtn" class="btn big">Neuen Raum erstellen ✨</button>
+      <div class="or"><span>oder</span></div>
+      <div class="join-row">
+        <input id="codeInput" maxlength="4" placeholder="CODE" autocapitalize="characters" autocomplete="off">
+        <button id="joinBtn" class="btn secondary">Beitreten</button>
+      </div>
+      <p id="homeError" class="error"></p>
+
+      <details class="howto">
+        <summary>Wie geht das Spiel?</summary>
+        <ol>
+          <li>Wer dran ist, wählt einen von 3 Begriffen.</li>
+          <li>Dann schreibt er in kurzer Zeit einen Bild-Prompt – ohne den Begriff selbst zu nennen!</li>
+          <li>Eine KI malt daraus ein Bild.</li>
+          <li>Alle anderen raten im Chat. Je schneller, desto mehr Punkte.</li>
+        </ol>
+      </details>
+    </div>
+  </section>
+
+  <!-- Lobby -->
+  <section id="lobby" class="screen hidden">
+    <div class="lobby-grid">
+      <div class="card">
+        <p class="label">Raum-Code</p>
+        <div class="room-code" id="lobbyCode">----</div>
+        <button id="shareBtn" class="btn secondary">🔗 Link teilen</button>
+        <p id="shareHint" class="hint"></p>
+        <h3>Spieler <span id="playerCount"></span></h3>
+        <ul id="lobbyPlayers" class="player-list"></ul>
+        <button id="leaveBtn" class="btn ghost small">Raum verlassen</button>
+      </div>
+
+      <div class="card">
+        <h3>Einstellungen <span id="hostNote" class="hint"></span></h3>
+        <div class="settings">
+          <label>Runden
+            <select id="setRounds"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+          </label>
+          <label>Prompt-Zeit
+            <select id="setPromptTime">
+              <option value="15">15 s</option><option value="20">20 s</option><option value="30">30 s</option>
+              <option value="45">45 s</option><option value="60">60 s</option>
+            </select>
+          </label>
+          <label>Rate-Zeit
+            <select id="setGuessTime">
+              <option value="45">45 s</option><option value="60">60 s</option><option value="80">80 s</option>
+              <option value="100">100 s</option><option value="120">120 s</option>
+            </select>
+          </label>
+        </div>
+        <p class="label">Kategorien</p>
+        <div id="setCategories" class="chips"></div>
+        <label class="field">
+          <span>Eigene Begriffe (mit Komma trennen)</span>
+          <textarea id="setCustom" rows="2" placeholder="z. B. Lehrer Lämpel, Pausenbrot, Schulbus"></textarea>
+        </label>
+        <label class="check"><input type="checkbox" id="setOnlyCustom"> Nur eigene Begriffe benutzen</label>
+
+        <button id="startBtn" class="btn big">Spiel starten 🎉</button>
+        <p id="waitHost" class="hint center"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Spiel -->
+  <section id="game" class="screen hidden">
+    <header class="topbar">
+      <div class="round" id="roundInfo">Runde 1/3</div>
+      <div class="hint-word" id="hintWord"></div>
+      <div class="timer" id="timer"><span id="timerText">0</span></div>
+    </header>
+
+    <div class="game-grid">
+      <aside class="players card" id="gamePlayers"></aside>
+
+      <main class="stage card" id="stage"></main>
+
+      <section class="chat card">
+        <div id="chatLog" class="chat-log" aria-live="polite"></div>
+        <form id="chatForm" class="chat-form">
+          <input id="chatInput" maxlength="120" autocomplete="off" placeholder="Rate hier …">
+          <button class="btn small" type="submit">➤</button>
+        </form>
+      </section>
+    </div>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="client.js"></script>
+</body>
+</html>
