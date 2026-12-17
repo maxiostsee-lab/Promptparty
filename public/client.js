@@ -239,7 +239,7 @@ function renderGame() {
           <div class="prompt-row"><span id="promptCount" class="hint">0/200</span>
           <button class="btn" type="submit">Bild erstellen 🎨</button></div>
           <p id="promptError" class="error"></p>
-          <p class="hint">Tipp: Englische Prompts klappen bei der KI oft besser. Wenn die Zeit abläuft, wird dein Text automatisch abgeschickt.</p>
+          <p class="hint">Tipp: Beschreibe genau, was zu sehen ist: wer oder was, wie es aussieht, was passiert. Wenn die Zeit abläuft, wird dein Text automatisch abgeschickt.</p>
         </form>`;
       const pi = $('promptInput');
       pi.focus();
