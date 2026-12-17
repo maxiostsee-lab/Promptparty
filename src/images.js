@@ -72,8 +72,13 @@ async function cloudflareRun(model, body, ms) {
   }, ms);
   const data = await res.json().catch(() => null);
   if (!res.ok || !data || data.success === false) {
-    const msg = data && data.errors && data.errors[0] ? data.errors[0].message : 'Status ' + res.status;
-    throw new Error('Cloudflare: ' + msg);
+    const first = data && data.errors && data.errors[0];
+    const msg = first ? `${first.message}${first.code ? ' (Code ' + first.code + ')' : ''}` : 'Status ' + res.status;
+    const err = new Error('Cloudflare: ' + msg);
+    err.status = res.status;
+    // Sicherheitsfilter der KI hat den Prompt abgelehnt
+    if (/nsfw|unsafe|safety|flagged|inappropriate/i.test(msg)) err.rejected = true;
+    throw err;
   }
   return data.result;
 }
@@ -110,11 +115,17 @@ async function toEnglish(prompt) {
 
 async function cloudflare(english) {
   const steps = Math.min(8, Math.max(1, parseInt(env.IMAGE_STEPS || '4', 10) || 4));
-  const result = await cloudflareRun(CF_IMAGE_MODEL, {
-    prompt: english,
-    steps,
-    seed: Math.floor(Math.random() * 1e9),
-  }, TIMEOUT_MS);
+  const body = () => ({ prompt: english, steps, seed: Math.floor(Math.random() * 1e6) });
+  let result;
+  try {
+    result = await cloudflareRun(CF_IMAGE_MODEL, body(), TIMEOUT_MS);
+  } catch (err) {
+    if (err.rejected) throw err;
+    // Kurzer Aussetzer? Einmal neu versuchen.
+    console.warn('Cloudflare-Fehler, versuche es nochmal:', err.message);
+    await sleep(1500);
+    result = await cloudflareRun(CF_IMAGE_MODEL, body(), TIMEOUT_MS);
+  }
   if (!result || !result.image) throw new Error('Cloudflare: kein Bild in der Antwort');
   const buffer = Buffer.from(result.image, 'base64');
   return { buffer, contentType: imageType(buffer) };
@@ -178,9 +189,13 @@ async function generateImage(prompt) {
   try {
     return await cloudflare(english);
   } catch (err) {
+    if (err.rejected) throw err; // abgelehnte Prompts nicht einfach woanders malen lassen
     // Wenn Cloudflare ausfällt (z. B. Tageskontingent leer), springt Pollinations ein.
     console.warn('Cloudflare fehlgeschlagen, nehme Pollinations:', err.message);
-    return pollinations(english);
+    const img = await pollinations(english).catch((e2) => {
+      throw new Error(`${err.message} / Ersatz Pollinations: ${e2.message}`);
+    });
+    return { ...img, warning: `${err.message} – Ersatz-KI benutzt` };
   }
 }
 

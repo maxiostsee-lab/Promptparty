@@ -242,6 +242,7 @@ function renderGame() {
           <p class="hint">Tipp: Beschreibe genau, was zu sehen ist: wer oder was, wie es aussieht, was passiert. Wenn die Zeit abläuft, wird dein Text automatisch abgeschickt.</p>
         </form>`;
       const pi = $('promptInput');
+      if (t.prompt) pi.value = t.prompt; // nach einer Ablehnung den alten Text zum Umschreiben zeigen
       pi.focus();
       pi.addEventListener('input', () => {
         $('promptCount').textContent = `${pi.value.length}/200`;

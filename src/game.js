@@ -231,7 +231,11 @@ class Room {
     if (this.state !== 'choosing' || !t || playerId !== t.prompterId || !t.choices.includes(word)) return;
     t.word = word;
     this.usedWords.add(word);
-    this.setPhase('prompting', this.settings.promptTime, () => {
+    this.startPrompting(t, this.settings.promptTime);
+  }
+
+  startPrompting(t, seconds) {
+    this.setPhase('prompting', seconds, () => {
       // Zeit um: den Entwurf nehmen, falls er gültig ist.
       if (!this.submitPrompt(t.prompterId, t.draft, true)) {
         this.endTurn('Kein gültiger Prompt – leider keine Punkte.');
@@ -267,16 +271,30 @@ class Room {
   }
 
   async makeImage(t) {
+    let problem = null;
     try {
       const img = await generateImage(t.prompt);
-      t.image = { ...img, id: randomId() };
+      t.image = { buffer: img.buffer, contentType: img.contentType, id: randomId() };
+      if (img.warning) problem = img.warning;
     } catch (err) {
       console.warn('Bild fehlgeschlagen:', err.message);
+      if (err.rejected && !t.retried && this.turn === t && this.state === 'generating') {
+        // Die KI hat den Prompt abgelehnt: der Prompter darf es einmal anders formulieren.
+        t.retried = true;
+        t.draft = t.prompt;
+        this.startPrompting(t, 25);
+        this.emitTo(t.prompterId, 'promptError', 'Die Bild-KI hat diesen Prompt abgelehnt. Formuliere ihn bitte harmloser!');
+        this.systemMessage('🤖 Die Bild-KI wollte das nicht malen – der Prompter versucht es nochmal.');
+        return;
+      }
       t.fallbackText = t.prompt;
+      problem = err.message;
     }
     if (this.turn !== t || this.state !== 'generating') return; // Runde wurde inzwischen beendet
     const total = this.settings.guessTime;
     this.setPhase('guessing', total, () => this.endTurn('Die Zeit ist um!'));
+    // Kurzer Hinweis im Chat, damit man sieht, was mit der Bild-KI los war.
+    if (problem) this.systemMessage(`⚠️ Bild-KI: ${problem}`);
     if (t.fallbackText) this.systemMessage('🤖 Die Bild-KI streikt gerade – hier gibt es den Prompt als Text.');
     // Hinweise: nach 50 % und 75 % der Zeit wird je ein Buchstabe aufgedeckt.
     this.later(total * 0.5, () => this.revealLetter(t));
