@@ -1,14 +1,33 @@
 // Bildgenerierung. Das ist die EINZIGE Stelle, die du ändern musst,
-// wenn du später einen anderen Bild-Anbieter (z. B. FLUX schnell über eine bezahlte API) nutzen willst.
+// wenn du einen anderen Bild-Anbieter nutzen willst.
 //
-// Einstellungen über Umgebungsvariablen:
-//   IMAGE_PROVIDER     = pollinations (Standard, kostenlos) oder placeholder (zum Testen ohne Internet)
-//   POLLINATIONS_TOKEN = optionaler Schlüssel von https://enter.pollinations.ai (weniger Wartezeit)
+// Anbieter (Umgebungsvariable IMAGE_PROVIDER):
+//   (leer)       = Standard: Cloudflare FLUX.1 schnell, wenn Zugangsdaten eingetragen sind
+//                  (gute Bilder, ca. 170 Bilder pro Tag gratis), sonst Pollinations
+//                  (kostenlos ohne Anmeldung, aber deutlich schlechtere Bilder)
+//   placeholder  = bunte Testbilder ganz ohne Internet
+//
+// Weitere Einstellungen:
+//   CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN = Zugangsdaten für Cloudflare (siehe README)
+//   IMAGE_STEPS        = Qualitätsstufen bei FLUX (1 bis 8, Standard 4; mehr = besser, aber teurer)
+//   TRANSLATE_PROMPTS  = "false" schaltet das Übersetzen ins Englische aus
+//   POLLINATIONS_TOKEN = optionaler Schlüssel von https://enter.pollinations.ai
 //   IMAGE_DAILY_LIMIT  = maximale Bilder pro Tag (Standard 300), schützt vor Überraschungen
 
-const PROVIDER = (process.env.IMAGE_PROVIDER || 'pollinations').toLowerCase();
-const DAILY_LIMIT = parseInt(process.env.IMAGE_DAILY_LIMIT || '300', 10);
+const env = process.env;
+const DAILY_LIMIT = parseInt(env.IMAGE_DAILY_LIMIT || '300', 10);
 const TIMEOUT_MS = 45000;
+
+const CF_ACCOUNT = env.CLOUDFLARE_ACCOUNT_ID;
+const CF_TOKEN = env.CLOUDFLARE_API_TOKEN;
+const CF_BASE = env.CLOUDFLARE_API_BASE || 'https://api.cloudflare.com/client/v4';
+const CF_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
+const CF_TEXT_MODEL = '@cf/meta/llama-3.2-3b-instruct';
+const hasCloudflare = !!(CF_ACCOUNT && CF_TOKEN);
+
+// Sobald Cloudflare-Zugangsdaten eingetragen sind, wird Cloudflare benutzt (außer im Testbild-Modus).
+let PROVIDER = (env.IMAGE_PROVIDER || 'auto').toLowerCase();
+if (PROVIDER !== 'placeholder') PROVIDER = hasCloudflare ? 'cloudflare' : 'pollinations';
 
 let usage = { day: today(), count: 0 };
 function today() {
@@ -35,14 +54,81 @@ async function fetchWithTimeout(url, options, ms) {
   }
 }
 
-// Kostenloser Dienst ohne Anmeldung. Ohne Schlüssel: etwa 1 Bild alle 45 Sekunden pro Server.
+// Erkennt anhand der ersten Bytes, ob es ein JPEG, PNG oder WebP ist.
+function imageType(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xd8) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50) return 'image/png';
+  if (buf.slice(8, 12).toString() === 'WEBP') return 'image/webp';
+  return 'image/jpeg';
+}
+
+// ---------- Cloudflare Workers AI ----------
+
+async function cloudflareRun(model, body, ms) {
+  const res = await fetchWithTimeout(`${CF_BASE}/accounts/${CF_ACCOUNT}/ai/run/${model}`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + CF_TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }, ms);
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || data.success === false) {
+    const msg = data && data.errors && data.errors[0] ? data.errors[0].message : 'Status ' + res.status;
+    throw new Error('Cloudflare: ' + msg);
+  }
+  return data.result;
+}
+
+// Bild-KIs verstehen Englisch viel besser als Deutsch. Darum übersetzen wir den Prompt vorher.
+// Klappt das nicht, nehmen wir einfach den Original-Prompt.
+async function toEnglish(prompt) {
+  if (!hasCloudflare || env.TRANSLATE_PROMPTS === 'false') return prompt;
+  try {
+    const result = await cloudflareRun(CF_TEXT_MODEL, {
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You translate image prompts into English for an image generator. ' +
+            'Translate the user text into natural English. Keep every detail and do not add or remove anything. ' +
+            'Keep names of memes, characters and made-up words exactly as written. ' +
+            'If the text is already English, return it unchanged. Reply with the translated prompt only, no quotes, no explanations.',
+        },
+        { role: 'user', content: prompt },
+      ],
+      max_tokens: 160,
+      temperature: 0,
+    }, 10000);
+    const text = String((result && result.response) || '').trim().replace(/^["„“]+|["“”]+$/g, '');
+    // Sicherheitsnetz: leere oder viel zu lange Antworten ignorieren.
+    if (!text || text.length > prompt.length * 3 + 60) return prompt;
+    return text;
+  } catch (err) {
+    console.warn('Übersetzen fehlgeschlagen:', err.message);
+    return prompt;
+  }
+}
+
+async function cloudflare(english) {
+  const steps = Math.min(8, Math.max(1, parseInt(env.IMAGE_STEPS || '4', 10) || 4));
+  const result = await cloudflareRun(CF_IMAGE_MODEL, {
+    prompt: english,
+    steps,
+    seed: Math.floor(Math.random() * 1e9),
+  }, TIMEOUT_MS);
+  if (!result || !result.image) throw new Error('Cloudflare: kein Bild in der Antwort');
+  const buffer = Buffer.from(result.image, 'base64');
+  return { buffer, contentType: imageType(buffer) };
+}
+
+// ---------- Pollinations (gratis ohne Anmeldung) ----------
+// Ohne Schlüssel: etwa 1 Bild alle 45 Sekunden pro Server.
 async function pollinations(prompt) {
   const seed = Math.floor(Math.random() * 1e9);
   const url =
     'https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt) +
     `?width=768&height=768&seed=${seed}&safe=true&nologo=true`;
   const headers = {};
-  if (process.env.POLLINATIONS_TOKEN) headers.Authorization = 'Bearer ' + process.env.POLLINATIONS_TOKEN;
+  if (env.POLLINATIONS_TOKEN) headers.Authorization = 'Bearer ' + env.POLLINATIONS_TOKEN;
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await fetchWithTimeout(url, { headers }, TIMEOUT_MS);
@@ -62,7 +148,7 @@ async function pollinations(prompt) {
   throw new Error('Bilddienst nicht erreichbar');
 }
 
-// Testbild ohne Internet: eine bunte Karte mit dem Prompt als Text.
+// ---------- Testbild ohne Internet ----------
 async function placeholder(prompt) {
   await sleep(800);
   const esc = (s) => s.replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -83,12 +169,19 @@ async function placeholder(prompt) {
   return { buffer: Buffer.from(svg), contentType: 'image/svg+xml' };
 }
 
-const PROVIDERS = { pollinations, placeholder };
-
 async function generateImage(prompt) {
-  const fn = PROVIDERS[PROVIDER] || pollinations;
   checkDailyLimit();
-  return fn(prompt);
+  if (PROVIDER === 'placeholder') return placeholder(prompt);
+  const english = await toEnglish(prompt);
+  if (english !== prompt) console.log(`Prompt übersetzt: "${prompt}" -> "${english}"`);
+  if (PROVIDER !== 'cloudflare') return pollinations(english);
+  try {
+    return await cloudflare(english);
+  } catch (err) {
+    // Wenn Cloudflare ausfällt (z. B. Tageskontingent leer), springt Pollinations ein.
+    console.warn('Cloudflare fehlgeschlagen, nehme Pollinations:', err.message);
+    return pollinations(english);
+  }
 }
 
 module.exports = { generateImage, PROVIDER };

@@ -31,19 +31,38 @@ Gut zu wissen beim kostenlosen Plan:
 
 ## Bilder und Kosten
 
-Standardmäßig nutzt das Spiel [Pollinations](https://pollinations.ai), das ist **kostenlos und ohne Anmeldung**.
-Ohne Schlüssel erlaubt Pollinations ungefähr ein Bild alle 45 Sekunden, das passt zu einer Spielrunde.
-Klappt die Bild-KI einmal nicht, zeigt das Spiel statt des Bildes den Prompt als Text, damit es weitergeht.
+Das Spiel kann zwei Bild-KIs benutzen:
 
-Alles rund um die Bilder steckt in **einer Datei**: [`src/images.js`](src/images.js). Dort kannst du später einen anderen Anbieter (z. B. FLUX schnell über eine bezahlte API) einbauen.
+- **Cloudflare Workers AI mit FLUX.1 schnell (empfohlen):** gute Bilder, die wirklich zum Prompt passen. Der kostenlose Plan reicht für etwa **170 Bilder pro Tag**, ohne Kreditkarte. Deutsche Prompts werden vorher automatisch ins Englische übersetzt, weil Bild-KIs Englisch viel besser verstehen.
+- **Pollinations:** komplett ohne Anmeldung, aber die Bilder passen oft kaum zum Prompt. Wird automatisch genommen, solange keine Cloudflare-Daten eingetragen sind, und springt ein, falls Cloudflare einmal nicht antwortet.
 
-Einstellungen (bei Render unter **Environment**):
+Klappt gar keine Bild-KI, zeigt das Spiel statt des Bildes den Prompt als Text, damit es weitergeht.
+
+### Cloudflare einrichten (einmalig, ca. 5 Minuten, geht am iPad)
+
+1. Auf [dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up) ein kostenloses Konto erstellen und die E-Mail bestätigen.
+2. Im Cloudflare-Dashboard links **Workers AI** öffnen (ggf. über die Suche) und auf **Use REST API** tippen.
+3. **Create a Workers AI API Token** antippen, dann **Create API Token** und den Schlüssel mit **Copy API Token** kopieren.
+4. Auf derselben Seite unter **Get Account ID** die **Account ID** kopieren.
+5. Bei [Render](https://dashboard.render.com) dein Spiel öffnen, links **Environment** wählen und zwei Einträge hinzufügen:
+   - `CLOUDFLARE_ACCOUNT_ID` = die Account ID
+   - `CLOUDFLARE_API_TOKEN` = der kopierte Schlüssel
+6. Speichern (**Save, rebuild, and deploy**). Nach 2 bis 3 Minuten malt das Spiel mit FLUX. 🎨
+
+Den Schlüssel bitte niemandem schicken und nirgends in den Code schreiben.
+
+Alles rund um die Bilder steckt in **einer Datei**: [`src/images.js`](src/images.js).
+
+Weitere Einstellungen (bei Render unter **Environment**):
 
 | Name | Bedeutung | Standard |
 |---|---|---|
-| `IMAGE_PROVIDER` | `pollinations` (echte KI-Bilder) oder `placeholder` (bunte Testbilder, ohne Internet) | `pollinations` |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Zugangsdaten für gute Bilder (siehe oben) | leer |
+| `IMAGE_STEPS` | Qualität bei FLUX, 1 bis 8. Mehr = schöner, aber weniger Gratis-Bilder pro Tag | `4` |
+| `TRANSLATE_PROMPTS` | `false` schaltet das Übersetzen ins Englische aus | an |
+| `IMAGE_PROVIDER` | `placeholder` für bunte Testbilder ohne Internet | leer |
 | `IMAGE_DAILY_LIMIT` | Höchstens so viele Bilder pro Tag | `300` |
-| `POLLINATIONS_TOKEN` | Optionaler Schlüssel von [enter.pollinations.ai](https://enter.pollinations.ai) für weniger Wartezeit | leer |
+| `POLLINATIONS_TOKEN` | Optionaler Schlüssel von [enter.pollinations.ai](https://enter.pollinations.ai) | leer |
 
 ## Begriffe ändern
 
@@ -57,7 +76,7 @@ Du brauchst [Node.js](https://nodejs.org) (Version 18 oder neuer). Dann im Proje
 
 ```bash
 npm install
-npm start          # mit echten KI-Bildern
+npm start          # mit echten KI-Bildern (Cloudflare-Daten vorher als Umgebungsvariablen setzen)
 npm run dev        # mit Testbildern, ganz ohne Internet
 ```
 
